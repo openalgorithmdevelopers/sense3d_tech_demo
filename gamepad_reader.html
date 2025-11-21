@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Gamepad Reader (HTML)</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    :root {
+      --bg: #0e0f13; --fg: #e5e7eb; --muted: #9aa0a6; --accent: #60a5fa; --card: #171923;
+      --good: #34d399; --bad: #f87171;
+    }
+    * { box-sizing: border-box; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; }
+    body { margin: 0; background: var(--bg); color: var(--fg); }
+    header { padding: 16px; border-bottom: 1px solid #1f2330; display:flex; gap:12px; align-items:center; justify-content:space-between; }
+    h1 { margin: 0; font-size: 16px; letter-spacing: .3px; }
+    .hint { color: var(--muted); font-size: 12px; }
+    .wrap { padding: 12px; display:grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px; }
+    .card { background: var(--card); border: 1px solid #1f2330; border-radius: 14px; padding: 12px; }
+    .title { font-weight: 600; margin-bottom: 8px; display:flex; align-items:center; gap:8px; }
+    .badge { background: #111827; color: var(--accent); padding: 2px 8px; border-radius: 999px; border:1px solid #1f2330; font-size: 11px; }
+    .row { margin: 8px 0; }
+    .label { color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+    .kvline { white-space: nowrap; overflow-x: auto; padding: 6px 8px; border-radius: 8px; background:#0d0f18; border:1px solid #1f2330; }
+    .kvline span { margin-right: 10px; display:inline-block; min-width: 54px; }
+    .pill { padding: 2px 6px; border-radius: 999px; border: 1px solid #1f2330; }
+    .on { background: rgba(52,211,153,.12); color: var(--good); }
+    .off { background: rgba(248,113,113,.08); color: var(--bad); }
+    .toolbar { display:flex; gap:8px; align-items:center; }
+    button { background:#111827; color:var(--fg); border:1px solid #1f2330; border-radius:10px; padding:6px 10px; cursor:pointer; }
+    button:active { transform: translateY(1px); }
+    .small { font-size:12px; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Gamepad Reader (HTML)</h1>
+    <div class="toolbar">
+      <button id="activateBtn" title="Browsers require a user gesture and a button press on the gamepad">Activate</button>
+      <span class="small">Press any button on your controller after clicking “Activate”.</span>
+    </div>
+  </header>
+
+  <div class="wrap" id="grid">
+    <!-- Cards for js0, js1, js2 will be injected here -->
+  </div>
+
+  <script>
+    // Configuration (similar spirit to maxJoysticks = 3)
+    const MAX_JOYSTICKS = 3;
+
+    // State
+    const state = {
+      panels: new Map(),   // gamepad.index -> DOM elements
+      lastSeenIndices: new Set(),
+      normalizeToInt16: false, // Set true if you want [-32767, 32767] like Linux js
+    };
+
+    // Helpers
+    const byId = id => document.getElementById(id);
+    const round = (v, n=3) => (Math.abs(v) < 1e-6 ? 0 : Number(v.toFixed(n)));
+
+    function makePanel(gp) {
+      // Build a card like: [jsX] Name; Buttons: ... ; Axes: ...
+      const card = document.createElement('div');
+      card.className = 'card';
+      card.dataset.index = gp.index;
+
+      const title = document.createElement('div');
+      title.className = 'title';
+      const badge = document.createElement('span');
+      badge.className = 'badge';
+      badge.textContent = `[js${gp.index}]`;
+
+      const name = document.createElement('span');
+      name.textContent = gp.id || 'Unknown';
+
+      title.appendChild(badge);
+      title.appendChild(name);
+
+      const mapping = document.createElement('div');
+      mapping.className = 'small';
+      mapping.textContent = `Mapping: ${gp.mapping || 'none'} • ${gp.axes.length} axes • ${gp.buttons.length} buttons`;
+
+      const rowB = document.createElement('div');
+      rowB.className = 'row';
+      const labelB = document.createElement('div');
+      labelB.className = 'label';
+      labelB.textContent = 'Buttons:';
+      const kvB = document.createElement('div');
+      kvB.className = 'kvline';
+      rowB.appendChild(labelB);
+      rowB.appendChild(kvB);
+
+      const rowA = document.createElement('div');
+      rowA.className = 'row';
+      const labelA = document.createElement('div');
+      labelA.className = 'label';
+      labelA.textContent = 'Axes:';
+      const kvA = document.createElement('div');
+      kvA.className = 'kvline';
+      rowA.appendChild(labelA);
+      rowA.appendChild(kvA);
+
+      card.appendChild(title);
+      card.appendChild(mapping);
+      card.appendChild(rowB);
+      card.appendChild(rowA);
+
+      // Insert into grid
+      byId('grid').appendChild(card);
+
+      state.panels.set(gp.index, { card, kvB, kvA, mapping, nameEl: name });
+    }
+
+    function removeMissingPanels(currentIndices) {
+      // Remove cards for gamepads that are gone
+      for (const idx of state.panels.keys()) {
+        if (!currentIndices.has(idx)) {
+          const { card } = state.panels.get(idx);
+          card.remove();
+          state.panels.delete(idx);
+        }
+      }
+    }
+
+    function updatePanel(gp) {
+      const panel = state.panels.get(gp.index);
+      if (!panel) return;
+
+      // Update header info (name may include connection detail)
+      panel.nameEl.textContent = gp.id || 'Unknown';
+
+      panel.mapping.textContent =
+        `Mapping: ${gp.mapping || 'none'} • ${gp.axes.length} axes • ${gp.buttons.length} buttons`;
+
+      // Buttons: show "idx=0/1 (value)" with pills
+      const btnParts = [];
+      gp.buttons.forEach((b, i) => {
+        const pressed = !!b.pressed;
+        const val = typeof b.value === 'number' ? round(b.value, 3) : (b.value ? 1 : 0);
+        const pill = `<span class="pill ${pressed ? 'on' : 'off'}">${i}=${pressed ? 1 : 0}${val !== 0 && val !== 1 ? `(${val})` : ''}</span>`;
+        btnParts.push(pill);
+      });
+      panel.kvB.innerHTML = btnParts.length ? btnParts.join(' ') : '<span>–</span>';
+
+      // Axes: show "idx=value" (normalized or int16-style)
+      const axParts = [];
+      gp.axes.forEach((a, i) => {
+        const value = state.normalizeToInt16 ? Math.round(a * 32767) : round(a, 3);
+        axParts.push(`<span>${i}=${value}</span>`);
+      });
+      panel.kvA.innerHTML = axParts.length ? axParts.join(' ') : '<span>–</span>';
+    }
+
+    function getConnectedGamepads() {
+      const list = navigator.getGamepads ? navigator.getGamepads() : [];
+      const pads = [];
+      if (!list) return pads;
+
+      for (let i = 0; i < list.length; i++) {
+        const gp = list[i];
+        if (gp && typeof gp.index === 'number') pads.push(gp);
+      }
+      // Keep first MAX_JOYSTICKS only (like js0..js2)
+      return pads.sort((a,b) => a.index - b.index).slice(0, MAX_JOYSTICKS);
+    }
+
+    // Main loop (similar to your while(true) with usleep)
+    function loop() {
+      const pads = getConnectedGamepads();
+      const current = new Set(pads.map(p => p.index));
+
+      // Create missing panels
+      for (const gp of pads) {
+        if (!state.panels.has(gp.index)) {
+          makePanel(gp);
+        }
+        updatePanel(gp);
+      }
+
+      // Remove panels for disconnected
+      removeMissingPanels(current);
+
+      requestAnimationFrame(loop);
+    }
+
+    // Connect/Disconnect events (helpful for hot-plugging)
+    window.addEventListener('gamepadconnected', (e) => {
+      const gp = e.gamepad;
+      // Panel will be created on next loop iteration
+      console.log(`Connected: [js${gp.index}] ${gp.id}`);
+    });
+
+    window.addEventListener('gamepaddisconnected', (e) => {
+      const gp = e.gamepad;
+      if (state.panels.has(gp.index)) {
+        const { card } = state.panels.get(gp.index);
+        card.remove();
+        state.panels.delete(gp.index);
+      }
+      console.log(`Disconnected: [js${gp.index}]`);
+    });
+
+    // Activate button — some browsers want a gesture + a gamepad button press
+    byId('activateBtn').addEventListener('click', () => {
+      // Kick off loop; user should also press any button on the gamepad
+      loop();
+    });
+
+    // Auto-start loop anyway (will render once activated/connected)
+    // Comment this out if you only want manual "Activate"
+    loop();
+  </script>
+</body>
+</html>

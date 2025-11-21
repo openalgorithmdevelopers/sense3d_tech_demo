@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Controller Controlled Cuboid (VR Ready)</title>
+    <style>
+      body { margin: 0; overflow: hidden; }
+      canvas { display: block; }
+    </style>
+  </head>
+  <body>
+    <script type="module">
+      import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.152.2/build/three.module.js';
+      import { VRButton } from 'https://cdn.jsdelivr.net/npm/three@0.152.2/examples/jsm/webxr/VRButton.js';
+
+      // --- Scene ---
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x202020);
+
+      // --- Camera ---
+      const camera = new THREE.PerspectiveCamera(
+        80,
+        window.innerWidth / window.innerHeight,
+        0.05,
+        1000
+      );
+      camera.position.z = 0;
+      const rig = new THREE.Group();
+      rig.add(camera);
+      scene.add(rig);
+
+
+      // --- Renderer ---
+      const renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.xr.enabled = true;
+      document.body.appendChild(renderer.domElement);
+      document.body.appendChild(VRButton.createButton(renderer));
+
+      // --- Add Cuboid ---
+      const geometry = new THREE.BoxGeometry(5, 3, 1);
+      const material = new THREE.MeshNormalMaterial();
+      const cuboid = new THREE.Mesh(geometry, material);
+      scene.add(cuboid);
+
+      cuboid.position.set(0, 0, -0.5);
+
+      // ===============================
+      // ADDITION #1: SPHERE AT ORIGIN
+      // ===============================
+      const sphereGeo = new THREE.SphereGeometry(0.2, 32, 32);
+      const sphereMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      const originSphere = new THREE.Mesh(sphereGeo, sphereMat);
+      // scene.add(originSphere);
+
+      // ======================================
+      // ADDITION #2: X, Y, Z AXES WITH ARROWS
+      // ======================================
+
+      function createAxis(color, length, radius, direction) {
+        const group = new THREE.Group();
+
+        // Cylinder for shaft
+        const cylGeo = new THREE.CylinderGeometry(radius, radius, length - 0.3, 16);
+        const cylMat = new THREE.MeshBasicMaterial({ color });
+        const cylinder = new THREE.Mesh(cylGeo, cylMat);
+
+        // Cone for arrow tip
+        const coneGeo = new THREE.ConeGeometry(radius * 2, 0.3, 16);
+        const cone = new THREE.Mesh(coneGeo, cylMat);
+
+        // Positioning based on direction
+        switch (direction) {
+          case 'x':
+            cylinder.rotation.z = Math.PI / 2;
+            cylinder.position.x = length / 2 - 0.15;
+            cone.rotation.z = Math.PI / 2;
+            cone.position.x = length - 0.15;
+            break;
+          case 'y':
+            cylinder.position.y = length / 2 - 0.15;
+            cone.position.y = length - 0.15;
+            break;
+          case 'z':
+            cylinder.rotation.x = Math.PI / 2;
+            cylinder.position.z = length / 2 - 0.15;
+            cone.rotation.x = -Math.PI / 2;
+            cone.position.z = length - 0.15;
+            break;
+        }
+
+        group.add(cylinder);
+        group.add(cone);
+        return group;
+      }
+
+      const axisLength = 10;
+      // scene.add(createAxis(0xff0000, axisLength, 0.05, 'x')); // X - Red
+      // scene.add(createAxis(0x00ff00, axisLength, 0.05, 'y')); // Y - Green
+      // scene.add(createAxis(0x0000ff, axisLength, 0.05, 'z')); // Z - Blue
+
+      // ========== Gamepad Helper ==========
+      function getGamepadInput() {
+        const gamepads = navigator.getGamepads ? navigator.getGamepads() : [];
+        if (!gamepads) return { x: 0, y: 0, z: 0, xOr: 0, zOr: 0, JS_X:0, JS_Y:0, BtnA:0 };
+
+        const gp = gamepads[0]; // Use first connected gamepad
+        if (!gp) return { x: 0, y: 0, z: 0, xOr: 0, zOr: 0, JS_X:0, JS_Y:0, BtnA:0  };
+
+        const x = gp.axes[0] || 0;
+        const y = gp.axes[1] || 0;
+        const z = gp.axes[2] || 0;
+        const xOr = gp.axes[3] || 0;
+        const zOr = gp.axes[5] || 0;
+        const JS_X = gp.axes[4] || 0; 
+        const JS_Y = gp.axes[6] || 0; //some garbage is coming between o to 3
+
+        const BtnA  = gp.buttons[0]?.pressed ? 1 : 0;   // A
+
+        return { x, y, z, xOr, zOr, JS_X, JS_Y, BtnA };
+      }
+
+      // --- Motion Smoothing ---
+      let prev = { x: 0, y: 0, z: -5, xOr: 0, zOr: 0 };
+      let smoothDelta = { x: 0, y: 0, z: 0, xOr: 0, zOr: 0 };
+      const damping = 0.1;
+      const CUT_OFF = 0.2;
+
+      // --- Animation Loop ---
+      renderer.setAnimationLoop(() => {
+        let current = getGamepadInput();
+
+        let delta = {
+          x: current.x - prev.x,
+          y: current.y - prev.y,
+          z: current.z - prev.z,
+          xOr: current.xOr - prev.xOr,
+          zOr: current.zOr - prev.zOr
+        };
+
+        smoothDelta.x += (delta.x - smoothDelta.x) * damping;
+        smoothDelta.y += (delta.y - smoothDelta.y) * damping;
+        smoothDelta.z += (delta.z - smoothDelta.z) * damping;
+        smoothDelta.xOr += (delta.xOr - smoothDelta.xOr) * damping;
+        smoothDelta.zOr += (delta.zOr - smoothDelta.zOr) * damping;
+
+        cuboid.position.x += -smoothDelta.x * 12;
+        cuboid.position.y += smoothDelta.y * 12;
+        cuboid.position.z += -smoothDelta.z * 3;
+
+
+        cuboid.rotation.x = 2*current.xOr * Math.PI;
+
+        cuboid.rotation.y = 2*current.zOr * Math.PI;
+
+        //handle joystick
+
+        if( current.JS_Y > 0.5)
+          rig.position.z -= 0.25;
+        else if(current.JS_Y < -0.5)
+          rig.position.z += 0.25;
+
+        // cuboid.rotation.x = current.xOr * Math.PI;
+        // cuboid.rotation.z = current.zOr * Math.PI;
+
+        // if (Math.abs(smoothDelta.xOr) > CUT_OFF)
+        //   cuboid.rotateX(smoothDelta.xOr * Math.PI);
+        // if (Math.abs(smoothDelta.zOr) > CUT_OFF)
+        //   cuboid.rotateZ(smoothDelta.zOr * Math.PI);
+
+        prev = { ...current };
+        renderer.render(scene, camera);
+      });
+
+      // --- Handle Resize ---
+      window.addEventListener("resize", () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+    </script>
+  </body>
+</html>
